@@ -1,0 +1,3 @@
+CREATE DATABASE wallet;
+CREATE DATABASE wallet_test;
+CREATE DATABASE gateway;
