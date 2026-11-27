@@ -1,0 +1,25 @@
+{
+  "name": "gateway-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Payment gateway service for the fintech demo",
+  "scripts": {
+    "test": "vitest run --no-file-parallelism --hookTimeout=60000 --testTimeout=60000",
+    "dev": "tsx watch --env-file=../.env src/server.ts",
+    "migrate": "tsx --env-file=../.env src/migrate.ts"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.11.0",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
