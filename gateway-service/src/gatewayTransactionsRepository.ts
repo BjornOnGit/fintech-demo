@@ -114,4 +114,24 @@ export class GatewayTransactionsRepository {
 
     return toTransaction(result.rows[0]);
   }
+
+  // Moves a transaction from `from` to `to` only if it is still in `from`, in one statement, so
+  // two callers can never both act on the same old status. Returns the updated transaction, or
+  // null when the transaction does not exist or has already moved on.
+  async transition(
+    reference: string,
+    from: GatewayTransactionStatus,
+    to: GatewayTransactionStatus,
+    providerStatus?: string,
+  ): Promise<GatewayTransaction | null> {
+    const result = await this.pool.query<GatewayTransactionRow>(
+      `UPDATE gateway_transactions
+       SET status = $3, provider_status = COALESCE($4, provider_status), updated_at = now()
+       WHERE reference = $1 AND status = $2
+       RETURNING ${COLUMNS}`,
+      [reference, from, to, providerStatus ?? null],
+    );
+
+    return result.rows.length === 0 ? null : toTransaction(result.rows[0]);
+  }
 }

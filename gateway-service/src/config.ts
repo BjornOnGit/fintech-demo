@@ -11,9 +11,12 @@ export interface Config {
   walletUrl: string;
   serviceToken: string;
   webhookSecret: string;
+  primaryProvider: string;
 }
 
 type Env = Record<string, string | undefined>;
+
+const DEFAULT_PRIMARY_PROVIDER = 'mockpaya';
 
 const REQUIRED = ['PORT', 'DATABASE_URL', 'WALLET_URL', 'SERVICE_TOKEN', 'WEBHOOK_SECRET'] as const;
 
@@ -36,5 +39,6 @@ export function loadConfig(env: Env = process.env): Config {
     walletUrl: env.WALLET_URL as string,
     serviceToken: env.SERVICE_TOKEN as string,
     webhookSecret: env.WEBHOOK_SECRET as string,
+    primaryProvider: (env.PRIMARY_PROVIDER ?? '').trim() || DEFAULT_PRIMARY_PROVIDER,
   };
 }

@@ -17,7 +17,17 @@ describe('loadConfig', () => {
       walletUrl: validEnv.WALLET_URL,
       serviceToken: validEnv.SERVICE_TOKEN,
       webhookSecret: validEnv.WEBHOOK_SECRET,
+      primaryProvider: 'mockpaya',
     });
+  });
+
+  it('uses PRIMARY_PROVIDER when it is set', () => {
+    expect(loadConfig({ ...validEnv, PRIMARY_PROVIDER: ' mockpayb ' }).primaryProvider).toBe('mockpayb');
+  });
+
+  it('falls back to mockpaya when PRIMARY_PROVIDER is missing or blank', () => {
+    expect(loadConfig(validEnv).primaryProvider).toBe('mockpaya');
+    expect(loadConfig({ ...validEnv, PRIMARY_PROVIDER: '  ' }).primaryProvider).toBe('mockpaya');
   });
 
   it.each(Object.keys(validEnv))('throws a ConfigError naming %s when it is missing', (name) => {
