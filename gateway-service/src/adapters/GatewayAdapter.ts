@@ -22,6 +22,20 @@ export interface AdapterResult {
   providerStatus: string;
 }
 
+// Who a webhook is about, read from the provider's own payload shape.
+export interface WebhookIdentity {
+  eventId: string;
+  reference: string | null;
+}
+
+// What a webhook says about the payment, in the gateway's own terms.
+export interface WebhookDetails {
+  amountMinor: number;
+  currency: string;
+  status: GatewayStatus;
+  providerStatus: string;
+}
+
 // An adapter throws when its provider cannot be reached or answers with a state it does not know,
 // and leaves it to the caller (router, routes) to decide what that means.
 export interface GatewayAdapter {
@@ -30,4 +44,12 @@ export interface GatewayAdapter {
   verify(reference: string): Promise<AdapterResult>;
   payout(request: PayoutRequest): Promise<AdapterResult>;
   payoutStatus(reference: string): Promise<AdapterResult>;
+  // Reads the event id and the reference out of this provider's webhook body. Lenient on purpose,
+  // so an event can always be stored: it throws only when the body is not a JSON object or has no
+  // usable event id. A missing reference is not an error.
+  parseWebhook(rawBody: string): WebhookIdentity;
+  // Reads the payment details out of a stored webhook body. Strict on purpose: it throws when the
+  // amount, currency or status is missing, malformed or unknown, so a damaged event is reported
+  // instead of acted on.
+  readWebhook(rawBody: string): WebhookDetails;
 }

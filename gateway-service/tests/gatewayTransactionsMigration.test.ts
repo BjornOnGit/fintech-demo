@@ -49,6 +49,7 @@ describe('gateway_transactions migration', () => {
       provider_status: 'text null',
       amount_minor: 'bigint not null',
       currency: 'text not null',
+      account_id: 'uuid null',
       created_at: 'timestamp with time zone not null',
       updated_at: 'timestamp with time zone not null',
     });
@@ -106,6 +107,29 @@ describe('gateway_transactions migration', () => {
 
   it.each([0, -1])('rejects amount_minor %i', async (amount) => {
     await expect(insert('ref-1', { amount })).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('lets a transaction have no account, as rows created before the column do', async () => {
+    await insert('ref-1');
+
+    const result = await db.pool.query('SELECT account_id FROM gateway_transactions');
+    expect(result.rows).toEqual([{ account_id: null }]);
+  });
+
+  it('stores a UUID account and rejects anything else', async () => {
+    const accountId = '01a1fe65-dbb5-7ee1-8901-090d393916df';
+    const withAccount = (reference: string, value: string) =>
+      db.pool.query(
+        `INSERT INTO gateway_transactions (reference, provider, kind, amount_minor, currency, account_id)
+         VALUES ($1, 'mockpaya', 'charge', 100000, 'NGN', $2)`,
+        [reference, value],
+      );
+
+    await withAccount('ref-ok', accountId);
+    await expect(withAccount('ref-bad', 'not-a-uuid')).rejects.toMatchObject({ code: '22P02' });
+
+    const result = await db.pool.query(`SELECT account_id FROM gateway_transactions WHERE reference = 'ref-ok'`);
+    expect(result.rows).toEqual([{ account_id: accountId }]);
   });
 
   it('requires a currency', async () => {

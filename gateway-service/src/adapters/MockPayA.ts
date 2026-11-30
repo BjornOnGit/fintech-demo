@@ -1,5 +1,13 @@
 import type { GatewayStatus } from '../core/status';
-import type { AdapterResult, ChargeRequest, GatewayAdapter, PayoutRequest } from './GatewayAdapter';
+import type {
+  AdapterResult,
+  ChargeRequest,
+  GatewayAdapter,
+  PayoutRequest,
+  WebhookDetails,
+  WebhookIdentity,
+} from './GatewayAdapter';
+import { readWebhookDetails, readWebhookIdentity } from './webhookIdentity';
 
 // The shape MockPayA answers with when a charge is created.
 export interface MockPayAChargeResponse {
@@ -55,6 +63,14 @@ export class MockPayA implements GatewayAdapter {
     }
 
     return { status: mapMockPayAState(state), providerStatus: state };
+  }
+
+  parseWebhook(rawBody: string): WebhookIdentity {
+    return readWebhookIdentity(rawBody, 'event_id', 'ref');
+  }
+
+  readWebhook(rawBody: string): WebhookDetails {
+    return readWebhookDetails(rawBody, { amount: 'amount', currency: 'currency', state: 'state' }, mapMockPayAState);
   }
 
   async payout(_request: PayoutRequest): Promise<AdapterResult> {

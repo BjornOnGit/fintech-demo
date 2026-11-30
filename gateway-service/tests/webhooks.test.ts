@@ -13,7 +13,13 @@ import { createIsolatedDb, type IsolatedDb } from './helpers/testDb';
 const migrationsDir = path.resolve(__dirname, '../migrations');
 
 const secret = 'webhook-secret';
-const body = '{"event_id":"evt-1","reference":"fund-1","status":"SUCCESSFUL"}';
+
+const payloads = {
+  mockpaya: { event_id: 'evt-1', ref: 'fund-1', state: 'SUCCESSFUL' },
+  mockpayb: { id: 'evt-1', txnId: 'fund-1', code: '00' },
+};
+const bodyFor = (provider: keyof typeof payloads) => JSON.stringify(payloads[provider]);
+const body = bodyFor('mockpaya');
 
 describe('POST /webhooks/:provider', () => {
   let db: IsolatedDb;
@@ -26,8 +32,8 @@ describe('POST /webhooks/:provider', () => {
     return (signature === undefined ? req : req.set('X-Signature', signature)).send(payload);
   };
 
-  const rowCount = async () =>
-    (await db.pool.query('SELECT count(*)::int AS count FROM webhook_events')).rows[0].count as number;
+  const rows = async () => (await db.pool.query('SELECT * FROM webhook_events ORDER BY created_at')).rows;
+  const rowCount = async () => (await rows()).length;
 
   beforeAll(async () => {
     db = await createIsolatedDb();
@@ -78,6 +84,7 @@ describe('POST /webhooks/:provider', () => {
       const response = await post('mockpaya', body.replace('SUCCESSFUL', 'FAILED'), sign(body, secret));
 
       expect(response.status).toBe(401);
+      expect(await rowCount()).toBe(0);
     });
   });
 
@@ -86,26 +93,66 @@ describe('POST /webhooks/:provider', () => {
       const response = await post('mockpaya', body, sign(body, secret));
 
       expect(response.status).toBe(200);
-    });
-
-    it('is checked against the exact bytes sent, not a re-formatted copy', async () => {
-      const oddlySpaced = '{"event_id":   "evt-1",\n  "reference": "fund-1"}';
-
-      const response = await post('mockpaya', oddlySpaced, sign(oddlySpaced, secret));
-
-      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ received: true });
     });
 
     it('is accepted whatever content type the provider uses', async () => {
       const response = await post('mockpaya', body, sign(body, secret), 'text/plain');
 
       expect(response.status).toBe(200);
+      expect(await rowCount()).toBe(1);
     });
 
-    it('is accepted for either provider', async () => {
-      const response = await post('mockpayb', body, sign(body, secret));
+    it.each(['mockpaya', 'mockpayb'] as const)('stores one received event from %s and does not process it', async (provider) => {
+      const payload = bodyFor(provider);
+
+      const response = await post(provider, payload, sign(payload, secret));
 
       expect(response.status).toBe(200);
+
+      const stored = await rows();
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({
+        provider,
+        event_id: 'evt-1',
+        reference: 'fund-1',
+        raw_body: payload,
+        signature_valid: true,
+        status: 'received',
+        attempts: 0,
+      });
+    });
+
+    it('stores the exact bytes it was sent, not a re-formatted copy', async () => {
+      const oddlySpaced = '{"event_id":   "evt-9",\n  "ref": "fund-1", "note": "café ₦"}';
+
+      const response = await post('mockpaya', oddlySpaced, sign(oddlySpaced, secret));
+
+      expect(response.status).toBe(200);
+      expect((await rows())[0].raw_body).toBe(oddlySpaced);
+    });
+
+    it('stores an event that names no reference, with a null reference', async () => {
+      const payload = JSON.stringify({ event_id: 'evt-2', state: 'SUCCESSFUL' });
+
+      const response = await post('mockpaya', payload, sign(payload, secret));
+
+      expect(response.status).toBe(200);
+      expect((await rows())[0]).toMatchObject({ event_id: 'evt-2', reference: null });
+    });
+
+    it.each([
+      ['text that is not JSON', 'not json'],
+      ['a JSON array', '[]'],
+      ['an object without an event id', '{"ref":"fund-1"}'],
+      ['an empty event id', '{"event_id":""}'],
+      ['the other provider\'s shape', JSON.stringify(payloads.mockpayb)],
+    ])('answers 400 and stores nothing for a signed body that is %s', async (_name, payload) => {
+      const response = await post('mockpaya', payload, sign(payload, secret));
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('invalid_event');
+      expect(await rowCount()).toBe(0);
     });
   });
 

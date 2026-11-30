@@ -11,7 +11,8 @@ import { createIsolatedDb, type IsolatedDb } from './helpers/testDb';
 
 const migrationsDir = path.resolve(__dirname, '../migrations');
 
-const body = { reference: 'fund-1', amountMinor: 100000, currency: 'NGN' };
+const ACCOUNT_ID = '01a1fe65-dbb5-7ee1-8901-090d393916df';
+const body = { reference: 'fund-1', amountMinor: 100000, currency: 'NGN', accountId: ACCOUNT_ID };
 
 describe('POST /charges', () => {
   let db: IsolatedDb;
@@ -57,8 +58,24 @@ describe('POST /charges', () => {
         status: 'pending',
         amountMinor: 100000,
         currency: 'NGN',
+        accountId: ACCOUNT_ID,
       });
       expect(await rowCount()).toBe(1);
+    });
+
+    it('stores the account in lower case, whatever case it was sent in', async () => {
+      const response = await post({ ...body, accountId: ACCOUNT_ID.toUpperCase() });
+
+      expect(response.status).toBe(201);
+      expect((await transactions.findByReference('fund-1'))?.accountId).toBe(ACCOUNT_ID);
+    });
+
+    it('does not tell the provider which wallet account the charge is for', async () => {
+      const charge = vi.spyOn(mockPayA, 'charge');
+
+      await post(body);
+
+      expect(charge).toHaveBeenCalledWith({ reference: 'fund-1', amountMinor: 100000, currency: 'NGN' });
     });
 
     it('charges the selected provider with the reference', async () => {
@@ -102,6 +119,24 @@ describe('POST /charges', () => {
       expect((await transactions.findByReference('fund-1'))?.amountMinor).toBe(100000);
     });
 
+    it('answers 409 when the account differs, and keeps the original account', async () => {
+      await post(body);
+
+      const response = await post({ ...body, accountId: '01a1eb55-5b7b-743d-b02d-ddafdaad4e05' });
+
+      expect(response.status).toBe(409);
+      expect(response.body.code).toBe('reference_conflict');
+      expect((await transactions.findByReference('fund-1'))?.accountId).toBe(ACCOUNT_ID);
+    });
+
+    it('treats the same account sent in a different letter case as the same charge', async () => {
+      await post(body);
+
+      const response = await post({ ...body, accountId: ACCOUNT_ID.toUpperCase() });
+
+      expect(response.status).toBe(200);
+    });
+
     it('answers 409 when the currency differs', async () => {
       await post(body);
 
@@ -133,7 +168,10 @@ describe('POST /charges', () => {
       ['an amount sent as text', { ...body, amountMinor: '100000' }, 'amountMinor'],
       ['an amount too large to hold exactly', { ...body, amountMinor: 2 ** 53 }, 'amountMinor'],
       ['a lowercase currency', { ...body, currency: 'ngn' }, 'currency'],
-      ['a missing currency', { reference: 'fund-1', amountMinor: 100000 }, 'currency'],
+      ['a missing currency', { reference: 'fund-1', amountMinor: 100000, accountId: ACCOUNT_ID }, 'currency'],
+      ['a missing account id', { reference: 'fund-1', amountMinor: 100000, currency: 'NGN' }, 'accountId'],
+      ['an account id that is not a UUID', { ...body, accountId: '12345' }, 'accountId'],
+      ['an account id sent as a number', { ...body, accountId: 12345 }, 'accountId'],
     ])('answers 400 for %s and does nothing', async (_name, payload, field) => {
       const charge = vi.spyOn(mockPayA, 'charge');
 

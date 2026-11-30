@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { AdapterResult, ChargeRequest, GatewayAdapter, PayoutRequest } from '../src/adapters/GatewayAdapter';
+import type {
+  AdapterResult,
+  ChargeRequest,
+  GatewayAdapter,
+  PayoutRequest,
+  WebhookDetails,
+  WebhookIdentity,
+} from '../src/adapters/GatewayAdapter';
 
 class FakeAdapter implements GatewayAdapter {
   readonly name = 'fake';
@@ -19,6 +26,14 @@ class FakeAdapter implements GatewayAdapter {
   async payoutStatus(_reference: string): Promise<AdapterResult> {
     return { status: 'failed', providerStatus: 'REJECTED' };
   }
+
+  parseWebhook(_rawBody: string): WebhookIdentity {
+    return { eventId: 'evt-1', reference: 'ref-1' };
+  }
+
+  readWebhook(_rawBody: string): WebhookDetails {
+    return { amountMinor: 100000, currency: 'NGN', status: 'success', providerStatus: 'SUCCESSFUL' };
+  }
 }
 
 describe('GatewayAdapter', () => {
@@ -35,6 +50,18 @@ describe('GatewayAdapter', () => {
       await adapter.payout({ reference: 'ref-2', amountMinor: 50000, currency: 'NGN', destination: '0803' }),
     ).toEqual({ status: 'pending', providerStatus: 'QUEUED' });
     expect(await adapter.payoutStatus('ref-2')).toEqual({ status: 'failed', providerStatus: 'REJECTED' });
+  });
+
+  it('reads who a webhook is about and what it says', () => {
+    const adapter: GatewayAdapter = new FakeAdapter();
+
+    expect(adapter.parseWebhook('{}')).toEqual({ eventId: 'evt-1', reference: 'ref-1' });
+    expect(adapter.readWebhook('{}')).toEqual({
+      amountMinor: 100000,
+      currency: 'NGN',
+      status: 'success',
+      providerStatus: 'SUCCESSFUL',
+    });
   });
 
   it('only allows normalised statuses in a result', () => {

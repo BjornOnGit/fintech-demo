@@ -1,10 +1,11 @@
 import { MockPayA } from './adapters/MockPayA';
 import { MockPayB } from './adapters/MockPayB';
 import { createApp } from './app';
-import { ConfigError, loadConfig, type Config } from './config';
+import { loadConfig, type Config } from './config';
 import { ProviderRouter } from './core/router';
 import { createPool } from './db';
 import { GatewayTransactionsRepository } from './gatewayTransactionsRepository';
+import { isMockControlEnabled } from './routes/mockControl';
 import { WebhookEventsRepository } from './webhookEventsRepository';
 
 function main(): void {
@@ -25,6 +26,7 @@ function main(): void {
     throw error;
   }
 
+  const port = config.port;
   const pool = createPool(config.databaseUrl);
   const transactions = new GatewayTransactionsRepository(pool);
   const events = new WebhookEventsRepository(pool);
@@ -32,13 +34,27 @@ function main(): void {
   createApp({
     charges: { providers, transactions },
     webhooks: { providers, events, webhookSecret: config.webhookSecret },
-  }).listen(config.port, (error?: Error) => {
+    mockControl: {
+      providers,
+      transactions,
+      webhookSecret: config.webhookSecret,
+      enabled: isMockControlEnabled(process.env),
+      deliver: async (provider, body, signature) =>
+        (
+          await fetch(`http://127.0.0.1:${port}/webhooks/${encodeURIComponent(provider)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Signature': signature },
+            body,
+          })
+        ).status,
+    },
+  }).listen(port, (error?: Error) => {
     if (error) {
-      console.error(`gateway-service could not listen on port ${config.port}: ${error.message}`);
+      console.error(`gateway-service could not listen on port ${port}: ${error.message}`);
       process.exit(1);
     }
 
-    console.log(`gateway-service listening on port ${config.port}`);
+    console.log(`gateway-service listening on port ${port}`);
   });
 }
 

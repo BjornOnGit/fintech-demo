@@ -20,7 +20,9 @@ describe('GET /charges/:reference/verify', () => {
   let app: ReturnType<typeof createApp>;
 
   const createCharge = (reference = 'fund-1') =>
-    request(app).post('/charges').send({ reference, amountMinor: 100000, currency: 'NGN' });
+    request(app)
+      .post('/charges')
+      .send({ reference, amountMinor: 100000, currency: 'NGN', accountId: '01a1fe65-dbb5-7ee1-8901-090d393916df' });
   const verify = (reference = 'fund-1') => request(app).get(`/charges/${reference}/verify`);
   const stored = () => transactions.findByReference('fund-1');
 

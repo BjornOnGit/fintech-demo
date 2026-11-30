@@ -1,5 +1,13 @@
 import type { GatewayStatus } from '../core/status';
-import type { AdapterResult, ChargeRequest, GatewayAdapter, PayoutRequest } from './GatewayAdapter';
+import type {
+  AdapterResult,
+  ChargeRequest,
+  GatewayAdapter,
+  PayoutRequest,
+  WebhookDetails,
+  WebhookIdentity,
+} from './GatewayAdapter';
+import { readWebhookDetails, readWebhookIdentity } from './webhookIdentity';
 
 // The shape MockPayB answers with: a different one from MockPayA, a numeric-style code instead of a word.
 export interface MockPayBChargeResponse {
@@ -56,6 +64,14 @@ export class MockPayB implements GatewayAdapter {
     }
 
     return { status: mapMockPayBCode(code), providerStatus: code };
+  }
+
+  parseWebhook(rawBody: string): WebhookIdentity {
+    return readWebhookIdentity(rawBody, 'id', 'txnId');
+  }
+
+  readWebhook(rawBody: string): WebhookDetails {
+    return readWebhookDetails(rawBody, { amount: 'amt', currency: 'ccy', state: 'code' }, mapMockPayBCode);
   }
 
   async payout(_request: PayoutRequest): Promise<AdapterResult> {

@@ -15,10 +15,12 @@ interface ChargeInput {
   reference: string;
   amountMinor: number;
   currency: string;
+  accountId: string;
 }
 
 const REFERENCE = /^[A-Za-z0-9._:-]{1,255}$/;
 const CURRENCY = /^[A-Z]{3}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function parseChargeInput(body: unknown): { value: ChargeInput } | { errors: Record<string, string> } {
   const input = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<
@@ -39,6 +41,10 @@ function parseChargeInput(body: unknown): { value: ChargeInput } | { errors: Rec
     errors.currency = 'currency must be a three-letter uppercase code such as NGN.';
   }
 
+  if (typeof input.accountId !== 'string' || !UUID.test(input.accountId)) {
+    errors.accountId = 'accountId must be the UUID of the wallet account to credit.';
+  }
+
   if (Object.keys(errors).length > 0) {
     return { errors };
   }
@@ -48,6 +54,7 @@ function parseChargeInput(body: unknown): { value: ChargeInput } | { errors: Rec
       reference: input.reference as string,
       amountMinor: input.amountMinor as number,
       currency: input.currency as string,
+      accountId: (input.accountId as string).toLowerCase(),
     },
   };
 }
@@ -70,7 +77,8 @@ function answerForExisting(res: Response, existing: GatewayTransaction, requeste
   const same =
     existing.kind === 'charge' &&
     existing.amountMinor === requested.amountMinor &&
-    existing.currency === requested.currency;
+    existing.currency === requested.currency &&
+    existing.accountId === requested.accountId;
 
   if (same) {
     res.status(200).json(summary(existing));
@@ -112,7 +120,7 @@ export function createChargesRouter({ providers, transactions }: ChargesDeps): R
     }
 
     try {
-      await adapter.charge(input);
+      await adapter.charge({ reference: input.reference, amountMinor: input.amountMinor, currency: input.currency });
     } catch {
       providers.recordFailure(adapter.name);
       res.status(502).json({ message: 'The payment provider could not be reached.', code: 'provider_unavailable' });

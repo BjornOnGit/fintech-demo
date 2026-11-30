@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run --no-file-parallelism --hookTimeout=60000 --testTimeout=60000",
     "dev": "tsx watch --env-file=../.env src/server.ts",
-    "migrate": "tsx --env-file=../.env src/migrate.ts"
+    "migrate": "tsx --env-file=../.env src/migrate.ts",
+    "webhooks:retry": "tsx --env-file=../.env src/webhooksRetry.ts"
   },
   "dependencies": {
     "express": "^5.3.0",

@@ -1,4 +1,5 @@
 import express, { Router, type Request, type Response } from 'express';
+import type { GatewayAdapter } from '../adapters/GatewayAdapter';
 import type { ProviderRouter } from '../core/router';
 import { verify } from '../core/signature';
 import type { WebhookEventsRepository } from '../webhookEventsRepository';
@@ -9,14 +10,16 @@ export interface WebhooksDeps {
   webhookSecret: string;
 }
 
-export function createWebhooksRouter({ providers, webhookSecret }: WebhooksDeps): Router {
+export function createWebhooksRouter({ providers, events, webhookSecret }: WebhooksDeps): Router {
   const router = Router();
 
   // The provider signed the exact bytes it sent, so the body is kept as a Buffer, whatever its
   // content type, and is never parsed before the signature is checked.
-  router.post('/webhooks/:provider', express.raw({ type: () => true }), (req: Request, res: Response) => {
+  router.post('/webhooks/:provider', express.raw({ type: () => true }), async (req: Request, res: Response) => {
+    let adapter: GatewayAdapter;
+
     try {
-      providers.get(String(req.params.provider));
+      adapter = providers.get(String(req.params.provider));
     } catch {
       res.status(404).json({ message: 'Unknown provider.', code: 'unknown_provider' });
       return;
@@ -29,8 +32,28 @@ export function createWebhooksRouter({ providers, webhookSecret }: WebhooksDeps)
       return;
     }
 
-    // Storing the event comes next.
-    res.status(200).json({});
+    const text = rawBody.toString('utf8');
+    let identity;
+
+    try {
+      identity = adapter.parseWebhook(text);
+    } catch {
+      res.status(400).json({ message: 'The event could not be read.', code: 'invalid_event' });
+      return;
+    }
+
+    // Keep the event exactly as it arrived and acknowledge at once. Working out what it means
+    // happens later, so the provider is never kept waiting. A repeat of an event already stored
+    // is acknowledged the same way and changes nothing.
+    await events.insertIfNew({
+      provider: adapter.name,
+      eventId: identity.eventId,
+      reference: identity.reference,
+      rawBody: text,
+      signatureValid: true,
+    });
+
+    res.status(200).json({ received: true });
   });
 
   return router;

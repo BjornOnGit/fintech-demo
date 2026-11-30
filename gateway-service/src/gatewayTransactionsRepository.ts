@@ -9,6 +9,8 @@ export interface NewGatewayTransaction {
   kind: GatewayTransactionKind;
   amountMinor: number;
   currency: string;
+  // The wallet account this transaction is for.
+  accountId?: string | null;
 }
 
 export interface GatewayTransaction {
@@ -20,6 +22,7 @@ export interface GatewayTransaction {
   providerStatus: string | null;
   amountMinor: number;
   currency: string;
+  accountId: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,12 +36,13 @@ interface GatewayTransactionRow {
   provider_status: string | null;
   amount_minor: string;
   currency: string;
+  account_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
 
 const COLUMNS =
-  'id, reference, provider, kind, status, provider_status, amount_minor, currency, created_at, updated_at';
+  'id, reference, provider, kind, status, provider_status, amount_minor, currency, account_id, created_at, updated_at';
 
 // The amount column is a bigint, which the driver returns as a string. Money stays an integer
 // number of kobo, so convert it back and refuse anything a JavaScript number cannot hold exactly.
@@ -58,6 +62,7 @@ function toTransaction(row: GatewayTransactionRow): GatewayTransaction {
     providerStatus: row.provider_status,
     amountMinor,
     currency: row.currency,
+    accountId: row.account_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -68,17 +73,24 @@ export class GatewayTransactionsRepository {
 
   // Stores a new `pending` transaction. A reference that already exists is rejected by the
   // database (unique violation, code 23505), and so is a currency that is not a three-letter
-  // uppercase code (check violation, code 23514).
+  // uppercase code (check violation, code 23514) and an account that is not a UUID (code 22P02).
   async create(transaction: NewGatewayTransaction): Promise<GatewayTransaction> {
     if (!Number.isSafeInteger(transaction.amountMinor) || transaction.amountMinor <= 0) {
       throw new Error(`amountMinor must be a positive safe integer, got ${transaction.amountMinor}`);
     }
 
     const result = await this.pool.query<GatewayTransactionRow>(
-      `INSERT INTO gateway_transactions (reference, provider, kind, amount_minor, currency)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO gateway_transactions (reference, provider, kind, amount_minor, currency, account_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING ${COLUMNS}`,
-      [transaction.reference, transaction.provider, transaction.kind, transaction.amountMinor, transaction.currency],
+      [
+        transaction.reference,
+        transaction.provider,
+        transaction.kind,
+        transaction.amountMinor,
+        transaction.currency,
+        transaction.accountId ?? null,
+      ],
     );
 
     return toTransaction(result.rows[0]);
