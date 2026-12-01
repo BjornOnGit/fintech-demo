@@ -631,8 +631,3 @@ fintech-demo/
 - **Multi-currency with FX**, a trial-balance report, an admin UI, and real telco and provider sandbox integrations behind the existing adapter boundary.
 
 ---
-
-## Documentation
-
-- [`fintech-demo-architecture.md`](docs/fintech-demo-architecture.md): the full design, component by component, with failure rules and the demo script.
-- [`fintech-demo-build-plan.md`](docs/fintech-demo-build-plan.md): the 120-task plan the commit history follows.
