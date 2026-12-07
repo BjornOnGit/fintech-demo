@@ -1,7 +1,13 @@
 import request from 'supertest';
 import { vi } from 'vitest';
 import { createApp } from '../../src/app';
-import type { WalletAccount, WalletTransfer, WalletTransferInput } from '../../src/clients/walletClient';
+import type {
+  WalletAccount,
+  WalletFundOrder,
+  WalletFundSubscriptionInput,
+  WalletTransfer,
+  WalletTransferInput,
+} from '../../src/clients/walletClient';
 import type { SessionData } from '../../src/session/redisSession';
 
 export const SENDER: WalletAccount = {
@@ -39,6 +45,19 @@ export function makeFakes(options: FakeOptions = {}) {
         fromAccountId: input.from,
         toAccountId: input.to,
         amountMinor: input.amount,
+      }),
+    ),
+    subscribeFund: vi.fn(
+      async (input: WalletFundSubscriptionInput): Promise<WalletFundOrder> => ({
+        id: '0194f3a2-7c1e-7d3a-9b5e-2f6a8c4d1e98',
+        reference: input.reference,
+        fundCode: input.fundCode,
+        accountId: input.accountId,
+        type: 'subscription',
+        status: 'pending',
+        amountMinor: input.amountMinor,
+        units: null,
+        orderDate: '2026-12-01',
       }),
     ),
   };

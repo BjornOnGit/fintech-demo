@@ -13,6 +13,7 @@ const noTransfers: MenuDependencies['transfers'] = {
   wallet: {
     getAccountByOwner: notConfigured('The wallet client'),
     transfer: notConfigured('The wallet client'),
+    subscribeFund: notConfigured('The wallet client'),
   },
   dedupe: { acquire: notConfigured('The dedupe guard'), release: notConfigured('The dedupe guard') },
   sessions: { get: notConfigured('The session store'), set: notConfigured('The session store') },

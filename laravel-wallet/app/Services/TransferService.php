@@ -121,10 +121,20 @@ class TransferService
     /**
      * Insert the transfer row and post it to the ledger in one transaction,
      * then dispatch the notification once it has committed.
+     *
+     * $amount must already be a valid integer in kobo. The optional $inTransaction callback
+     * is called with the transfer after it has been posted and marked successful, still
+     * inside the same transaction, so anything it writes commits or rolls back with the transfer.
      */
-    private function createTransfer(string $type, string $reference, string $fromId, string $toId, int $amount): Transfer
-    {
-        $transfer = DB::transaction(function () use ($type, $reference, $fromId, $toId, $amount) {
+    public function createTransfer(
+        string $type,
+        string $reference,
+        string $fromId,
+        string $toId,
+        int $amount,
+        ?callable $inTransaction = null
+    ): Transfer {
+        $transfer = DB::transaction(function () use ($type, $reference, $fromId, $toId, $amount, $inTransaction) {
             // Take the row locks first. Inserting the transfer row below puts a shared lock on
             // both accounts (through the foreign keys), and doing that before the exclusive
             // locks in LedgerService can deadlock two concurrent transfers.
@@ -145,6 +155,10 @@ class TransferService
             $this->ledger->post($transfer, $from, $to, $amount);
 
             $transfer->update(['status' => Transfer::STATUS_SUCCESS]);
+
+            if ($inTransaction !== null) {
+                $inTransaction($transfer);
+            }
 
             return $transfer;
         });

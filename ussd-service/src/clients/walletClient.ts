@@ -107,10 +107,42 @@ export interface WalletTransfer {
   amountMinor: number;
 }
 
+export interface WalletFundSubscriptionInput {
+  /** Id (UUID) of the customer account that pays for the units. */
+  accountId: string;
+  /** Code of the fund, for example `DEMO-MMF`. */
+  fundCode: string;
+  /** Amount to invest, in kobo: a positive whole number. */
+  amountMinor: number;
+  /**
+   * Unique per order. Also sent as the Idempotency-Key header, and the wallet uses it as the
+   * order reference.
+   */
+  reference: string;
+}
+
+export interface WalletFundOrder {
+  id: string;
+  reference: string;
+  fundCode: string;
+  accountId: string;
+  type: string;
+  status: string;
+  /** The amount in kobo for a subscription, or null for a redemption. */
+  amountMinor: number | null;
+  /** The units as a decimal string with 6 decimals, or null until the order has been priced. */
+  units: string | null;
+  /** The date the order is priced for, as YYYY-MM-DD. */
+  orderDate: string;
+}
+
 const DEFAULT_TIMEOUT_MS = 5000;
 
 /** Visible ASCII only, no spaces, 1 to 255 characters: safe as a header value and as a URL segment. */
 const REFERENCE_PATTERN = /^[\x21-\x7E]{1,255}$/;
+
+/** A fund code goes into the URL path, so it follows the same rule as a reference. */
+const FUND_CODE_PATTERN = REFERENCE_PATTERN;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -172,6 +204,36 @@ function parseTransfer(body: unknown): WalletTransfer {
   }
 
   throw new WalletServerError('The wallet returned a transfer in an unexpected format.', undefined, body);
+}
+
+function parseFundOrder(body: unknown): WalletFundOrder {
+  if (
+    isRecord(body) &&
+    typeof body.id === 'string' &&
+    typeof body.reference === 'string' &&
+    typeof body.fund_code === 'string' &&
+    typeof body.account_id === 'string' &&
+    typeof body.type === 'string' &&
+    typeof body.status === 'string' &&
+    typeof body.order_date === 'string' &&
+    (body.amount_minor === null ||
+      (typeof body.amount_minor === 'number' && Number.isInteger(body.amount_minor))) &&
+    (body.units === null || typeof body.units === 'string')
+  ) {
+    return {
+      id: body.id,
+      reference: body.reference,
+      fundCode: body.fund_code,
+      accountId: body.account_id,
+      type: body.type,
+      status: body.status,
+      amountMinor: body.amount_minor,
+      units: body.units,
+      orderDate: body.order_date,
+    };
+  }
+
+  throw new WalletServerError('The wallet returned a fund order in an unexpected format.', undefined, body);
 }
 
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
@@ -334,5 +396,41 @@ export class WalletClient {
     });
 
     return parseTransfer(body);
+  }
+
+  /**
+   * Buy units of a fund. The wallet takes `amountMinor` kobo from the account and creates a
+   * pending order; the units are allocated later, when the fund publishes its NAV. The
+   * `reference` is also sent as the `Idempotency-Key` (the wallet uses it as the order
+   * reference), so trying the same order again, for example after a timeout, can never charge
+   * twice. Always retry with the same reference.
+   *
+   * @throws RangeError before anything is sent, when the amount, reference or fund code is not valid
+   * @throws WalletRequestError for any 4xx, for example code `insufficient_funds`,
+   *   `fund_inactive` or `fund_not_found`
+   * @throws WalletServerError when the wallet fails or answers with an unexpected format
+   * @throws WalletNetworkError (or WalletTimeoutError) when the wallet cannot be reached in time
+   */
+  async subscribeFund(input: WalletFundSubscriptionInput): Promise<WalletFundOrder> {
+    const { accountId, fundCode, amountMinor, reference } = input;
+
+    if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+      throw new RangeError('The amount must be a positive whole number of kobo.');
+    }
+
+    if (!REFERENCE_PATTERN.test(reference)) {
+      throw new RangeError('The reference must be 1 to 255 visible ASCII characters, with no spaces.');
+    }
+
+    if (!FUND_CODE_PATTERN.test(fundCode)) {
+      throw new RangeError('The fund code must be 1 to 255 visible ASCII characters, with no spaces.');
+    }
+
+    const body = await this.request('POST', `/api/funds/${encodeURIComponent(fundCode)}/orders`, {
+      body: { type: 'subscription', account_id: accountId, amount_minor: amountMinor },
+      headers: { 'Idempotency-Key': reference },
+    });
+
+    return parseFundOrder(body);
   }
 }

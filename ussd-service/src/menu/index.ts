@@ -1,14 +1,17 @@
 import { balanceFlow, type BalanceWallet } from './balanceFlow';
+import { confirmFundPurchase, type FundPurchaseDependencies } from './confirmFundPurchase';
 import { confirmTransfer, type TransferDependencies } from './confirmTransfer';
+import { confirmedFundPurchase, fundFlow } from './fundFlow';
 import { mainMenu } from './mainMenu';
 import { confirmedTransfer, transferFlow } from './transferFlow';
 
+export type { FundPurchaseDependencies } from './confirmFundPurchase';
 export type { TransferDependencies } from './confirmTransfer';
 
 /** Everything the menu flows need from the outside world. */
 export interface MenuDependencies {
   wallet: BalanceWallet;
-  transfers: TransferDependencies;
+  transfers: TransferDependencies & FundPurchaseDependencies;
 }
 
 /**
@@ -41,6 +44,17 @@ export async function handleMenu(
     return confirmTransfer(request, confirmed, deps.transfers);
   }
 
-  // The buy-units flow arrives in a later task.
+  const fund = fundFlow(request.text);
+
+  if (fund !== null) {
+    return fund;
+  }
+
+  const purchase = confirmedFundPurchase(request.text);
+
+  if (purchase !== null) {
+    return confirmFundPurchase(request, purchase, deps.transfers);
+  }
+
   return 'END Service not available yet.';
 }
