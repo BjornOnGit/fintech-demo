@@ -1,3 +1,45 @@
+# Everything runs on one Compose network, so containers reach each other by service name
+# (http://wallet:8000, postgres:5432, redis:6379). The URLs in .env are for services run on the
+# host; the settings below override them for the containers.
+#
+# Start:   docker compose up -d --build
+# Status:  docker compose ps        (every service with a healthcheck shows "healthy")
+# Stop:    docker compose down      (add -v to also delete the Postgres data)
+#
+# Needs these in .env: APP_KEY, SERVICE_TOKEN, WEBHOOK_SECRET (see .env.example).
+# Host ports 5432, 8000, 3001 and 3002 must be free: stop any wallet or service you run by hand.
+
+x-wallet-env: &wallet-env
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_KEY: ${APP_KEY:?Set APP_KEY in .env (see .env.example)}
+  APP_URL: http://localhost:8000
+  APP_TIMEZONE: ${APP_TIMEZONE:-Africa/Lagos}
+  LOG_CHANNEL: stderr
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_DATABASE: wallet
+  DB_USERNAME: postgres
+  DB_PASSWORD: postgres
+  SESSION_DRIVER: database
+  CACHE_STORE: database
+  QUEUE_CONNECTION: database
+  REDIS_CLIENT: phpredis
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  SERVICE_TOKEN: ${SERVICE_TOKEN:?Set SERVICE_TOKEN in .env (see .env.example)}
+
+x-gateway-env: &gateway-env
+  NODE_ENV: ${NODE_ENV:-development}
+  PORT: "3002"
+  GATEWAY_PORT: "3002"
+  DATABASE_URL: postgres://postgres:postgres@postgres:5432/gateway
+  WALLET_URL: http://wallet:8000
+  SERVICE_TOKEN: ${SERVICE_TOKEN:?Set SERVICE_TOKEN in .env (see .env.example)}
+  WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET in .env (see .env.example)}
+  PRIMARY_PROVIDER: ${PRIMARY_PROVIDER:-mockpaya}
+
 services:
   postgres:
     image: postgres:16
@@ -10,12 +52,116 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
+  # Not published on the host: port 6379 there is already taken by the Redis you share with another
+  # project, and the containers reach this one on the Compose network (redis:6379) anyway.
+  # Host tools can still use it with: docker compose exec redis redis-cli
   redis:
     image: redis:7
     container_name: fintech-redis
+
+  # The wallet applies its migrations and seeds the system accounts and the demo fund
+  # (all safe to repeat) before it starts serving.
+  wallet:
+    build: ./laravel-wallet
+    image: fintech-wallet
+    environment: *wallet-env
+    command:
+      - sh
+      - -c
+      - |
+        php artisan migrate --force \
+        && php artisan db:seed --class=SystemAccountsSeeder --force \
+        && php artisan db:seed --class=FundSeeder --force \
+        && cd public \
+        && exec php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php
     ports:
-      - "6379:6379"
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  # Sends the notifications the wallet queues after each transfer.
+  queue:
+    build: ./laravel-wallet
+    image: fintech-wallet
+    environment: *wallet-env
+    command: ["php", "artisan", "queue:work", "--tries=3"]
+    depends_on:
+      wallet:
+        condition: service_healthy
+
+  ussd:
+    build: ./ussd-service
+    image: fintech-ussd
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "3001"
+      USSD_PORT: "3001"
+      REDIS_URL: redis://redis:6379
+      WALLET_URL: http://wallet:8000
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?Set SERVICE_TOKEN in .env (see .env.example)}
+    ports:
+      - "3001:3001"
+    depends_on:
+      redis:
+        condition: service_started
+      wallet:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # The gateway applies its migrations before it starts serving.
+  gateway:
+    build: ./gateway-service
+    image: fintech-gateway
+    environment: *gateway-env
+    command: ["sh", "-c", "node dist/migrate.js && exec node dist/server.js"]
+    ports:
+      - "3002:3002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      wallet:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Works through webhook events that were received but not processed, and retries failed ones.
+  webhooks:
+    build: ./gateway-service
+    image: fintech-gateway
+    environment: *gateway-env
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          node dist/webhooksRetry.js
+          sleep ${WEBHOOK_RETRY_SECONDS:-15}
+        done
+    depends_on:
+      gateway:
+        condition: service_healthy
 
 volumes:
   pgdata:
